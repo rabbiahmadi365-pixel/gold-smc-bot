@@ -1,0 +1,79 @@
+# حطّو في:  .github/workflows/gold_trend.yml
+# Secrets: TELEGRAM_TOKEN + TELEGRAM_CHAT_ID (لازمين)
+#          METAAPI_TOKEN + METAAPI_ACCOUNT_ID (اختياري: سعر الوسيط)
+# Variables (اختياري، Settings → Secrets and variables → Actions → Variables):
+#          GT_VARIANT (A..F، الافتراضي C) · GT_COST (دولار/أونص، 0.60) · GT_SWAP (0.00015) · GT_BROKER_SYMBOL
+name: gold-trend
+
+on:
+  schedule:
+    # بعد ما تكمل الشمعة اليومية (UTC). التأخير هنا ما يضرش: الأوامر تستنى عند الوسيط.
+    - cron: "30 0 * * 2-6"    # خطة الجلسة الجاية
+    - cron: "30 6 * * 1-5"    # محاولة ثانية (ما تبعثش زوز مرات)
+  # تشغيل يدوي: Actions → gold-trend → Run workflow
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "backtest = يختبر 6 نسخ | plan = خطة | demo = يبعث الخطة توا | telegram = رسالة تجربة"
+        type: choice
+        options: [backtest, plan, demo, telegram]
+        default: backtest
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gold-trend
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install deps
+        run: pip install -q yfinance pandas
+
+      # يحفظ الحالة بين الـ runs (dedupe + نتيجة آخر backtest)
+      - uses: actions/cache@v4
+        with:
+          path: gt_state.json
+          key: gt-state-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: gt-state-
+
+      - name: Run bot
+        env:
+          INPUT_MODE: ${{ inputs.mode }}
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          BOT_TOKEN: ${{ secrets.BOT_TOKEN }}
+          TG_TOKEN: ${{ secrets.TG_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+          TG_CHAT_ID: ${{ secrets.TG_CHAT_ID }}
+          METAAPI_TOKEN: ${{ secrets.METAAPI_TOKEN }}
+          META_API_TOKEN: ${{ secrets.META_API_TOKEN }}
+          METAAPI_ACCOUNT_ID: ${{ secrets.METAAPI_ACCOUNT_ID }}
+          META_API_ACCOUNT_ID: ${{ secrets.META_API_ACCOUNT_ID }}
+          METAAPI_REGION: ${{ secrets.METAAPI_REGION || vars.METAAPI_REGION }}
+          GT_BROKER_SYMBOL: ${{ secrets.GT_BROKER_SYMBOL || vars.GT_BROKER_SYMBOL }}
+          GT_VARIANT: ${{ vars.GT_VARIANT }}
+          GT_COST: ${{ vars.GT_COST }}
+          GT_SWAP: ${{ vars.GT_SWAP }}
+        run: |
+          MODE="$INPUT_MODE"
+          if [ -z "$MODE" ]; then MODE=plan; fi
+          echo "mode=$MODE"
+          case "$MODE" in
+            backtest) python gold_trend.py backtest ;;
+            plan)     python gold_trend.py plan ;;
+            demo)     python gold_trend.py plan --demo ;;
+            telegram) python gold_trend.py --test-telegram ;;
+            *)        echo "mode ما نعرفوش: $MODE"; exit 1 ;;
+          esac
